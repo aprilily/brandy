@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Brandy 테스트</title>
+    <style>
+        body {
+            font-family: sans-serif;
+            max-width: 700px;
+            margin: 60px auto;
+            padding: 0 20px;
+        }
+
+        h1 {
+            color: #6c63ff;
+        }
+
+        .question {
+            margin: 30px 0;
+        }
+
+        .question p {
+            font-size: 17px;
+            font-weight: bold;
+        }
+
+        .options {
+            display: flex;
+            gap: 10px;
+            margin-top: 10px;
+        }
+
+        .options button {
+            flex: 1;
+            padding: 10px;
+            border: 2px solid #ddd;
+            border-radius: 8px;
+            cursor: pointer;
+            background: white;
+            font-size: 13px;
+        }
+
+        .options button.selected {
+            border-color: #6c63ff;
+            background: #f0eeff;
+        }
+
+        #startBtn,
+        #submitBtn {
+            margin-top: 30px;
+            padding: 14px 30px;
+            background: #6c63ff;
+            color: white;
+            border: none;
+            border-radius: 10px;
+            font-size: 16px;
+            cursor: pointer;
+            width: 100%;
+        }
+
+        #result {
+            margin-top: 40px;
+            padding: 30px;
+            background: #f0eeff;
+            border-radius: 16px;
+            text-align: center;
+            display: none;
+        }
+
+        #result h2 {
+            font-size: 48px;
+            color: #6c63ff;
+            margin: 0;
+        }
+
+        #result p {
+            font-size: 18px;
+            color: #444;
+        }
+
+        .label {
+            font-size: 12px;
+            color: #888;
+            text-align: center;
+        }
+    </style>
+</head>
+
+<body>
+
+    <h1>🌱 Brandy 성향 테스트</h1>
+    <p>각 문항을 읽고 나에게 해당하는 정도를 선택해주세요.</p>
+
+    <button id="startBtn" onclick="startTest()">테스트 시작하기</button>
+
+    <div id="questions"></div>
+    <button id="submitBtn" style="display:none" onclick="submitTest()">결과 보기</button>
+
+    <div id="result">
+        <p>나의 유형은</p>
+        <h2 id="mbtiResult"></h2>
+        <p id="resultMsg"></p>
+        <button id="startBtn" onclick="location.reload()" style="margin-top:20px; padding:12px 30px; background:#6c63ff; 
+    color:white; border:none; border-radius:10px; cursor:pointer;">
+            다시 테스트하기
+        </button>
+    </div>
+
+    <script>
+        let sessionId = null;
+        let answers = {};
+        const labels = ['매우 아니다', '아니다', '보통이다', '그렇다', '매우 그렇다'];
+
+        async function startTest() {
+            document.getElementById('startBtn').style.display = 'none';
+
+            const res = await fetch('/api/test/start', { method: 'POST' });
+            const data = await res.json();
+            sessionId = data.sessionId;
+
+            const container = document.getElementById('questions');
+            container.innerHTML = '';
+
+            data.questions.forEach((q, idx) => {
+                const div = document.createElement('div');
+                div.className = 'question';
+                div.innerHTML = `
+        <p>${idx + 1}. ${q.content}</p>
+        <div class="options" id="opts_${q.questionId}">
+          ${labels.map((label, i) => `
+            <div>
+              <button onclick="select(${q.questionId}, ${i + 1}, this)">${i + 1}</button>
+              <div class="label">${label}</div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+                container.appendChild(div);
+            });
+
+            document.getElementById('submitBtn').style.display = 'block';
+        }
+
+        function select(questionId, score, btn) {
+            answers[questionId] = score;
+            const opts = document.getElementById(`opts_${questionId}`);
+            opts.querySelectorAll('button').forEach(b => b.classList.remove('selected'));
+            btn.classList.add('selected');
+        }
+
+        async function submitTest() {
+            const answerList = Object.entries(answers).map(([qId, score]) => ({
+                questionId: parseInt(qId),
+                score: score
+            }));
+
+            if (answerList.length < 20) {
+                alert(`아직 ${20 - answerList.length}개 문항을 선택하지 않았어요!`);
+                return;
+            }
+
+            const res = await fetch('/api/test/submit', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ sessionId, answers: answerList })
+            });
+
+            const data = await res.json();
+
+            if (data.status === 'NEED_ADDITIONAL') {
+                await handleAdditional(data);
+            } else {
+                showResult(data.mbtiType);
+            }
+        }
+
+        async function handleAdditional(data) {
+            const container = document.getElementById('questions');
+            container.innerHTML = '<h3>조금 더 알아볼게요! 추가 문항에 답해주세요.</h3>';
+
+            data.additionalQuestions.forEach((q, idx) => {
+                const div = document.createElement('div');
+                div.className = 'question';
+                div.innerHTML = `
+        <p>${idx + 1}. ${q.content}</p>
+        <div class="options" id="opts_${q.questionId}">
+          ${labels.map((label, i) => `
+            <div>
+              <button onclick="select(${q.questionId}, ${i + 1}, this)">${i + 1}</button>
+              <div class="label">${label}</div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+                container.appendChild(div);
+            });
+
+            document.getElementById('submitBtn').onclick = async () => {
+                const addAnswers = data.additionalQuestions.map(q => ({
+                    questionId: q.questionId,
+                    score: answers[q.questionId] || 3
+                }));
+
+                const res = await fetch('/api/test/additional', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ sessionId, answers: addAnswers })
+                });
+
+                const result = await res.json();
+                showResult(result.mbtiType);
+            };
+        }
+
+        function showResult(mbti) {
+            document.getElementById('questions').style.display = 'none';
+            document.getElementById('submitBtn').style.display = 'none';
+            document.getElementById('mbtiResult').textContent = mbti;
+            document.getElementById('resultMsg').textContent = getMbtiDesc(mbti);
+            document.getElementById('result').style.display = 'block';
+        }
+
+        function getMbtiDesc(mbti) {
+            const desc = {
+                'INTJ': '전략적인 사색가 — 독립적이고 결단력 있는 계획자',
+                'INTP': '논리적인 탐구자 — 아이디어와 분석을 즐기는 사상가',
+                'ENTJ': '대담한 리더 — 목표 지향적이고 카리스마 넘치는 지휘자',
+                'ENTP': '창의적인 토론가 — 도전을 즐기는 아이디어 뱅크',
+                'INFJ': '통찰력 있는 조언자 — 깊은 공감 능력을 가진 이상주의자',
+                'INFP': '열정적인 중재자 — 가치와 감성을 중시하는 몽상가',
+                'ENFJ': '따뜻한 리더 — 사람을 이끌고 돕는 것을 좋아하는 조력자',
+                'ENFP': '자유로운 활동가 — 열정적이고 창의적인 영감의 원천',
+                'ISTJ': '성실한 관리자 — 책임감 있고 꼼꼼한 현실주의자',
+                'ISFJ': '따뜻한 수호자 — 헌신적이고 배려심 깊은 보호자',
+                'ESTJ': '엄격한 관리자 — 체계적이고 실용적인 조직의 기둥',
+                'ESFJ': '사교적인 외교관 — 협력과 조화를 중시하는 따뜻한 사람',
+                'ISTP': '만능 재주꾼 — 논리적이고 실용적인 문제 해결사',
+                'ISFP': '호기심 많은 예술가 — 감성적이고 자유로운 탐험가',
+                'ESTP': '모험을 즐기는 사업가 — 에너지 넘치고 현실적인 행동파',
+                'ESFP': '자유로운 연예인 — 즉흥적이고 유쾌한 분위기 메이커',
+            };
+            return desc[mbti] || '나만의 특별한 유형!';
+        }
+    </script>
+</body>
+
+</html>
